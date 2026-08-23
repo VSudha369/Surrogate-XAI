@@ -356,9 +356,22 @@ def audit_stage4m(root: Path) -> Dict[str, Any]:
 
     predecessor = read_json(root / "manifests" / "STAGE4M_PREDECESSOR_LOCK.json")
     equivalence = read_json(root / "manifests" / "STAGE3M_STAGE4M_TEACHER_EQUIVALENCE.json")
-    for payload in (predecessor, equivalence):
-        verify_provenance_value(payload, ("teacher_sha256", "canonical_teacher_sha256"), EXPECTED_TEACHER_SHA256, "teacher SHA")
-        verify_provenance_value(payload, ("benchmark_sha256", "canonical_benchmark_sha256"), EXPECTED_BENCHMARK_SHA256, "benchmark SHA")
+    require(predecessor.get("status") == "PASS", "Stage 4M predecessor lock is not PASS")
+    verify_provenance_value(predecessor, ("teacher_sha256", "canonical_teacher_sha256"),
+                            EXPECTED_TEACHER_SHA256, "teacher SHA")
+    verify_provenance_value(predecessor, ("benchmark_sha256", "canonical_benchmark_sha256"),
+                            EXPECTED_BENCHMARK_SHA256, "benchmark SHA")
+    require(equivalence.get("status") == "PASS", "Stage 3M/4M teacher equivalence is not PASS")
+    verify_provenance_value(equivalence, ("teacher_sha256", "canonical_teacher_sha256"),
+                            EXPECTED_TEACHER_SHA256, "teacher SHA")
+    partition_rows = equivalence.get("partitions")
+    require(isinstance(partition_rows, list), "Teacher equivalence partition evidence is missing")
+    require({row.get("partition") for row in partition_rows if isinstance(row, dict)} == {"p0", "p1", "p2", "p3"},
+            "Teacher equivalence partition set mismatch")
+    for row in partition_rows:
+        require(all(row.get(key) is True for key in (
+            "row_count_equal", "global_indices_exact", "labels_exact", "predictions_exact",
+        )), f"Teacher equivalence evidence failed for {row.get('partition')}")
 
     objective = read_json(root / "manifests" / "KD_OBJECTIVE_POLICY.json")
     require(objective.get("version") == STAGE4M_VERSION and objective.get("weight_search") is False

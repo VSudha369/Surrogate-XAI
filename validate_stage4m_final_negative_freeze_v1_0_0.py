@@ -112,7 +112,11 @@ def create_fixture(parent: Path) -> Path:
     })
     write_json(root / "manifests" / "STAGE3M_STAGE4M_TEACHER_EQUIVALENCE.json", {
         "status": "PASS", "teacher_sha256": M.EXPECTED_TEACHER_SHA256,
-        "benchmark_sha256": M.EXPECTED_BENCHMARK_SHA256,
+        "partitions": [
+            {"partition": partition, "row_count_equal": True, "global_indices_exact": True,
+             "labels_exact": True, "predictions_exact": True}
+            for partition in ("p0", "p1", "p2", "p3")
+        ],
     })
     write_json(root / "manifests" / "STAGE4M_LOCAL_IO_POLICY.json", {
         "status": "PASS", "runtime_only": True,
