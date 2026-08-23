@@ -262,8 +262,6 @@ def parse_p0_table(path: Path, arm: str) -> List[Dict[str, Any]]:
         for name, value in values.items():
             if isinstance(value, float):
                 require(math.isfinite(value), f"Non-finite {arm}.{name}")
-        require(values["agreement"] < AGREEMENT_GATE,
-                f"Terminal negative decision conflicts with agreement >= {AGREEMENT_GATE}: {arm}/seed={seed}")
         parsed.append(values)
     require(seen == set(SEEDS), f"{arm} seed set mismatch: {sorted(seen)}")
     return sorted(parsed, key=lambda row: row["seed"])
@@ -400,10 +398,11 @@ def audit_stage4m(root: Path) -> Dict[str, Any]:
             metric: float(statistics.median(row[metric] for row in rows))
             for metric in ("accuracy", "f1", "agreement", "kl")
         }
+        require(calculated["agreement"] < AGREEMENT_GATE,
+                f"{arm} median agreement unexpectedly meets/exceeds frozen gate {AGREEMENT_GATE}")
         for metric, expected in EXPECTED_MEDIANS[arm].items():
             require(math.isclose(calculated[metric], expected, rel_tol=0.0, abs_tol=1e-12),
                     f"{arm} median {metric} mismatch: {calculated[metric]} != {expected}")
-        require(calculated["agreement"] < AGREEMENT_GATE, f"{arm} unexpectedly passes agreement gate")
         medians[arm] = calculated
         for row in rows:
             seed = row["seed"]

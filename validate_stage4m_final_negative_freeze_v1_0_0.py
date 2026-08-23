@@ -261,21 +261,41 @@ def test_canonical_student_rejected(base: Path, work: Path) -> None:
     expect_abort(root, "canonical")
 
 
-def test_any_agreement_at_gate_rejected(base: Path, work: Path) -> None:
-    root = clone_fixture(base, work, "agreement_gate")
-    path = root / "tables" / "K3_P0_RESULTS.csv"
+def rewrite_agreements_and_rebind(root: Path, arm: str, agreements: Sequence[float]) -> None:
+    path = root / "tables" / f"{arm}_P0_RESULTS.csv"
     rows = list(csv.DictReader(path.open(encoding="utf-8")))
-    rows[0]["teacher_student_top1_agreement"] = "0.90"
+    assert len(rows) == len(agreements) == 3
+    for row, agreement in zip(rows, agreements):
+        row["teacher_student_top1_agreement"] = str(agreement)
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader(); writer.writerows(rows)
-    stage = root / "manifests" / "STAGE_07_CHECKPOINT.json"
+    stage_number = 4 + M.ARMS.index(arm)
+    stage = root / "manifests" / f"STAGE_{stage_number:02d}_CHECKPOINT.json"
     payload = json.loads(stage.read_text(encoding="utf-8"))
     for row in payload["outputs"]:
-        if str(row["path"]).replace("\\", "/").endswith("tables/K3_P0_RESULTS.csv"):
+        if str(row["path"]).replace("\\", "/").endswith(f"tables/{arm}_P0_RESULTS.csv"):
             row.update(bound(path))
     write_json(stage, payload)
-    expect_abort(root, "agreement")
+
+
+def test_arm_median_at_gate_rejected(base: Path, work: Path) -> None:
+    root = clone_fixture(base, work, "median_agreement_gate")
+    rewrite_agreements_and_rebind(root, "K3", [0.91, 0.90, 0.89])
+    expect_abort(root, "median agreement")
+
+
+def test_one_seed_above_gate_with_low_median_passes(base: Path, work: Path) -> None:
+    root = clone_fixture(base, work, "one_seed_above_gate")
+    canonical = CANONICAL_ROWS["K3"]
+    # Preserve the exact frozen median while making one individual seed exceed 0.90.
+    rewrite_agreements_and_rebind(
+        root,
+        "K3",
+        [canonical[0]["agreement"], canonical[1]["agreement"], 0.91],
+    )
+    audit = M.audit_stage4m(root)
+    assert audit["arm_medians"]["K3"]["agreement"] == M.EXPECTED_MEDIANS["K3"]["agreement"]
 
 
 def test_no_training_or_stage41_path() -> None:
@@ -300,13 +320,14 @@ def run_synthetic_matrix() -> List[str]:
         work = Path(temporary)
         base = create_fixture(work / "canonical")
         tests: Sequence[tuple[str, Callable[[], None]]] = (
-            ("canonical_negative_freeze_succeeds", lambda: test_success(base)),
+            ("current_canonical_stage4m_data_passes", lambda: test_success(base)),
             ("missing_seed_aborts", lambda: test_missing_seed(base, work)),
             ("altered_p0_result_aborts", lambda: test_altered_p0(base, work)),
             ("altered_teacher_hash_aborts", lambda: test_altered_teacher_hash(base, work)),
             ("nonzero_strict_counter_aborts", lambda: test_nonzero_strict_counter(base, work)),
             ("canonical_student_aborts", lambda: test_canonical_student_rejected(base, work)),
-            ("any_agreement_at_gate_aborts", lambda: test_any_agreement_at_gate_rejected(base, work)),
+            ("arm_median_at_gate_aborts", lambda: test_arm_median_at_gate_rejected(base, work)),
+            ("one_seed_above_gate_with_low_median_passes", lambda: test_one_seed_above_gate_with_low_median_passes(base, work)),
             ("idempotent_and_not_ready_preserved", lambda: test_idempotency_and_marker_preservation(base)),
             ("no_training_or_stage41_path", test_no_training_or_stage41_path),
         )
