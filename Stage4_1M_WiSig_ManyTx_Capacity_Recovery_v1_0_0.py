@@ -27,6 +27,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 
 PIPELINE_VERSION = "1.0.0"
+LOCAL_CACHE_AUTHORIZATION_HOTFIX_VERSION = "1.0.1"
+LOCAL_CACHE_AUTHORIZATION_HOTFIX_PARENT_COMMIT = "d30e53f580e246cc5d845d2155b085c8cfef0518"
 EXPERIMENT = "STAGE4_1M_SURROGATE_CAPACITY_FIDELITY_RECOVERY"
 OUTPUT_DIRECTORY = "06b_surrogate_capacity_recovery"
 LOCAL_CACHE_DIRECTORY = "wisig_stage4_1m_local_v1_0_0"
@@ -43,6 +45,13 @@ AUTHORIZED_PARTITIONS = ("train_known", "p0", "p1", "p2", "p3")
 PRELOCK_TEACHER_CACHE_PARTITIONS = ("train_known", "p0")
 DIAGNOSTIC_PARTITIONS = ("p1", "p2", "p3")
 EXPECTED_COUNTS = {"train_known": 388_139, "p0": 68_495, "p1": 153_529, "p2": 27_088, "p3": 8_992}
+AUTHORIZED_INDEX_FILENAMES = {
+    "train_known": "train_known_indices.npy",
+    "p0": "validation_known_indices.npy",
+    "p1": "cross_day_validation_indices.npy",
+    "p2": "cross_receiver_validation_indices.npy",
+    "p3": "cross_day_receiver_validation_indices.npy",
+}
 STRICT_COUNTER_KEYS = (
     "strict_signal_read_violations", "strict_label_read_violations",
     "strict_index_read_violations", "strict_score_read_violations",
@@ -283,6 +292,102 @@ def strict_counters_zero(counters: Mapping[str, Any]) -> bool:
 
 def terminal_marker_choice(selected_capacity: Optional[str]) -> str:
     return "MANYTX_STAGE4_1M_READY.txt" if selected_capacity is not None else "MANYTX_STAGE4_1M_NOT_READY.txt"
+
+
+def resolve_authorized_partition_indices(
+    branch_root: Path,
+    total: int,
+    guard: Any,
+    np_module: Any,
+    expected_counts: Mapping[str, int] = EXPECTED_COUNTS,
+) -> Dict[str, Any]:
+    """Open only the five explicitly authorized frozen split arrays."""
+    require(set(expected_counts) == set(AUTHORIZED_PARTITIONS), "Authorized partition-count policy changed")
+    engineering = branch_root.resolve() / "01_benchmark_engineering"
+    partitions: Dict[str, Any] = {}
+    for partition in AUTHORIZED_PARTITIONS:
+        filename = AUTHORIZED_INDEX_FILENAMES[partition]
+        path = (engineering / "splits" / filename).resolve()
+        require(path.is_file(), f"Missing authorized frozen split: {path}")
+        require(engineering.resolve() in path.parents, f"Authorized split escaped benchmark tree: {path}")
+        guard.forbid_data_path(path, "authorized Stage 4.1M partition index load")
+        values = np_module.asarray(np_module.load(path, allow_pickle=False), dtype=np_module.int64).reshape(-1)
+        require(len(values) == int(expected_counts[partition]),
+                f"{partition} count {len(values):,} != frozen count {expected_counts[partition]:,}")
+        require(len(np_module.unique(values)) == len(values), f"Duplicate indices in {partition}")
+        require(not len(values) or (int(values.min()) >= 0 and int(values.max()) < total),
+                f"Out-of-range indices in {partition}")
+        guard.register_allowed_indices(partition, values); partitions[partition] = values
+    combined = np_module.concatenate([partitions[name] for name in AUTHORIZED_PARTITIONS])
+    require(len(np_module.unique(combined)) == len(combined), "Authorized Stage 4.1M partitions overlap")
+    return partitions
+
+
+def resolve_authorized_stage4_1m_context(config: Any, guard: Any, stage26: Any) -> Any:
+    """Resolve benchmark/schema metadata for the five Stage 4.1M partitions only."""
+    canonical_h5_path = config.benchmark_path_resolved.resolve()
+    require(canonical_h5_path.is_file(), f"Canonical benchmark missing: {canonical_h5_path}")
+    require(sha256_file(canonical_h5_path) == EXPECTED_BENCHMARK_SHA256, "Canonical benchmark SHA mismatch")
+    with stage26.h5py.File(canonical_h5_path, "r", swmr=True) as handle:
+        schema_rows = stage26.h5_schema(handle)
+        signal_key, orientation, total = stage26.choose_signal_dataset(handle, schema_rows)
+        fields = {
+            "transmitter": stage26.choose_metadata_field(handle, schema_rows, total,
+                                                            ("transmitter_id", "tx_id", "transmitter", "tx")),
+            "receiver": stage26.choose_metadata_field(handle, schema_rows, total,
+                                                         ("receiver_id", "rx_id", "receiver", "rx")),
+            "day": stage26.choose_metadata_field(handle, schema_rows, total,
+                                                    ("day_id", "capture_date", "capture_day", "date", "day")),
+            "equalized": stage26.choose_metadata_field(handle, schema_rows, total,
+                                                          ("equalization_state", "equalized", "equalization", "eq_state")),
+        }
+        raw_indices = resolve_authorized_partition_indices(config.branch_root_path, total, guard, stage26.np)
+        raw_meta: Dict[str, Dict[str, Any]] = {}
+        for partition in AUTHORIZED_PARTITIONS:
+            indices = raw_indices[partition]; guard.authorize_rows(partition, indices, "authorized metadata read")
+            raw_meta[partition] = {}
+            for name, field_ref in fields.items():
+                values = stage26.read_h5_rows(handle[field_ref.dataset_path], indices, field_ref.compound_field)
+                raw_meta[partition][name] = stage26.decode_string_array(values)
+    train_tx = sorted({str(value) for value in raw_meta["train_known"]["transmitter"]}, key=stage26.natural_key)
+    require(len(train_tx) == EXPECTED_KNOWN_CLASSES, "Train Known transmitter-class count mismatch")
+    mapping = {transmitter: index for index, transmitter in enumerate(train_tx)}
+    partitions: Dict[str, Any] = {}
+    for name in AUTHORIZED_PARTITIONS:
+        tx_raw = stage26.np.array([str(value) for value in raw_meta[name]["transmitter"]], dtype=object)
+        absent = sorted(set(tx_raw) - set(mapping), key=stage26.natural_key)
+        require(not absent, f"Known partition {name} has unknown transmitters: {absent}")
+        partitions[name] = stage26.PartitionData(
+            name=name, indices=stage26.np.asarray(raw_indices[name], dtype=stage26.np.int64),
+            transmitter_raw=tx_raw,
+            labels=stage26.np.array([mapping[str(value)] for value in tx_raw], dtype=stage26.np.int16),
+            receiver=stage26.np.asarray(raw_meta[name]["receiver"], dtype=object),
+            day=stage26.np.asarray(raw_meta[name]["day"], dtype=object),
+            equalized=stage26.normalize_equalization(raw_meta[name]["equalized"]),
+        )
+    benchmark = stage26.ResolvedBenchmark(
+        h5_path=canonical_h5_path, signal_key=signal_key, signal_orientation=orientation,
+        total_samples=total, metadata_fields=fields, partitions=partitions,
+        transmitter_mapping=mapping, schema_rows=schema_rows, canonical_h5_path=canonical_h5_path,
+        runtime_backend="single_drive",
+    )
+    stage26.apply_partition_backend_policy(benchmark, "single_drive")
+    require(set(benchmark.partitions) == set(AUTHORIZED_PARTITIONS), "Authorized context partition mismatch")
+    return benchmark
+
+
+def validate_authorized_cache_manifest(payload: Mapping[str, Any]) -> None:
+    require(payload.get("allowed_partitions") == list(AUTHORIZED_PARTITIONS), "Authorized cache partition mismatch")
+    require(set(payload.get("partitions", {})) == set(AUTHORIZED_PARTITIONS),
+            "Forbidden or missing partition in Stage 4.1M cache")
+
+
+def assert_no_forbidden_cache_entries(cache_root: Path) -> None:
+    if not cache_root.exists():
+        return
+    forbidden = [path for path in cache_root.rglob("*")
+                 if any(token in path.name.lower() for token in STRICT_PATH_TOKENS)]
+    require(not forbidden, f"Forbidden Stage 4.1M local-cache entries: {forbidden}")
 
 
 def p0_checkpoint_better(candidate: Mapping[str, float], incumbent: Optional[Mapping[str, float]]) -> bool:
@@ -628,6 +733,17 @@ def build_pipeline_class(s4: Any) -> Any:
 
         def _stage4_root(self) -> Path: return self.root / "06_surrogate_kd"
 
+        def ensure_context(self) -> Any:
+            if self.benchmark is None:
+                compatibility = self.stage26.Stage26Config(
+                    branch_root=str(self.root), device=str(self.device),
+                    output_dir=str(self.root / "03_representation_ablation"),
+                )
+                self.benchmark = resolve_authorized_stage4_1m_context(compatibility, self.guard, self.stage26)
+            require(set(self.benchmark.partitions) == set(AUTHORIZED_PARTITIONS),
+                    "Stage 4.1M context contains a forbidden partition")
+            return self.benchmark
+
         def stage_00(self) -> None:
             config_path = self.output / "configs" / "STAGE4_1M_SCIENTIFIC_CONFIG.json"
             policies = {
@@ -638,6 +754,15 @@ def build_pipeline_class(s4: Any) -> Any:
                 "STAGE4_1M_PHASE_A_FUTILITY_POLICY.json": {"epochs": 15, "median_threshold": 0.85, "boundary_operator": ">="},
                 "STAGE4_1M_SELECTION_POLICY.json": {"selection_partition": "p0", "smallest_passing_capacity": True,
                                                      "agreement_gate": .90, "accuracy_gate": FINAL_ACCURACY_GATE, "f1_gate": FINAL_F1_GATE},
+                "STAGE4_1M_LOCAL_CACHE_AUTHORIZATION_HOTFIX_v1_0_1.json": {
+                    "hotfix_version": LOCAL_CACHE_AUTHORIZATION_HOTFIX_VERSION,
+                    "implementation_parent_commit": LOCAL_CACHE_AUTHORIZATION_HOTFIX_PARENT_COMMIT,
+                    "failure_classification": "RUNTIME_DATA_ROUTING_ONLY", "scientific_change": False,
+                    "scientific_configuration_sha256": SCIENTIFIC_CONFIGURATION_SHA256,
+                    "authorized_partitions": list(AUTHORIZED_PARTITIONS),
+                    "forbidden_partitions_opened": False,
+                    "hotfix_executable_sha256": self.script_sha,
+                },
             }
             atomic_json(config_path, {"configuration_sha256": SCIENTIFIC_CONFIGURATION_SHA256, "payload": scientific_payload()}, self.output)
             outputs = [config_path]
@@ -682,9 +807,8 @@ def build_pipeline_class(s4: Any) -> Any:
 
         def stage_04(self) -> None:
             payload = self.ensure_local_data_cache()
-            require(payload.get("allowed_partitions") == list(AUTHORIZED_PARTITIONS), "Authorized cache partition mismatch")
-            cached_partitions = set(payload.get("partitions", {}))
-            require(cached_partitions == set(AUTHORIZED_PARTITIONS), "Forbidden or missing partition in Stage 4.1M cache")
+            validate_authorized_cache_manifest(payload)
+            assert_no_forbidden_cache_entries(self.local_cache_root)
             self.persist_io_counters()
             self.complete_stage(4, "Authorized local SSD cache", [self.local_cache_manifest_path, self.local_cache_identity_path,
                                 self.local_io_policy_path], [self.stage_checkpoint(3)])
