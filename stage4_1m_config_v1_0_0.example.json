@@ -1,0 +1,25 @@
+{
+  "amp_enabled": true,
+  "batch_size_eval": 1024,
+  "batch_size_train": 256,
+  "candidates": {
+    "C1": 0.6,
+    "C2": 0.7,
+    "C3": 0.8
+  },
+  "gradient_clip": 5.0,
+  "local_cache_root": "/content/wisig_stage4_1m_local_v1_0_0",
+  "objective": {
+    "ce": 0.5,
+    "kd": 0.5,
+    "proto": 0.0,
+    "repr": 0.0,
+    "temperature": 4.0
+  },
+  "output_directory": "06b_surrogate_capacity_recovery",
+  "prefetch_factor": 2,
+  "resume": true,
+  "samples_per_tx": 4,
+  "seeds": [42, 123, 2026],
+  "workers": 2
+}

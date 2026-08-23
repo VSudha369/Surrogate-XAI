@@ -1,0 +1,53 @@
+{
+  "base_commit": "f2ac3d740c90aef5861ad0bae61a229cd3cb73b9",
+  "branch": "codex/stage4-1m",
+  "canonical_training_executed_during_implementation": false,
+  "files": {
+    "STAGE4_1M_LOCAL_CACHE_AUTHORIZATION_HOTFIX_v1_0_1.md": {
+      "bytes": 1582,
+      "sha256": "8f5bb6ced3aab548373e11ba65c7d1371509a3380b8748297cfd65a12ba2952f"
+    },
+    "STAGE4_1M_PROTOCOL_v1_0_0.md": {
+      "bytes": 7155,
+      "sha256": "7c3839c5f70c380d3ba95023c97c7142ab0eb122e3d4f47c5f29c1e55e7411f6"
+    },
+    "Stage4_1M_Colab_Launcher_v1_0_0.py": {
+      "bytes": 3545,
+      "sha256": "8365f6ec50230b23fd7739ec47b476d2d31ee68721789a87d7bbf3f15b5d1b4e"
+    },
+    "Stage4_1M_WiSig_ManyTx_Capacity_Recovery_v1_0_0.py": {
+      "bytes": 74917,
+      "sha256": "a7a690471f30139c42dcf4810e58eaca59e19108aa9cf374189d6b9e6bfe69c2"
+    },
+    "requirements_stage4_1m.txt": {
+      "bytes": 52,
+      "sha256": "1a3902687e00cf3c079703a0da2eb8de179444dfe2f407159bedfa45cd0fd58d"
+    },
+    "stage4_1m_config_v1_0_0.example.json": {
+      "bytes": 510,
+      "sha256": "48c2cb535f6cbbafc6b4ae86676c5b2562069a5a1cae546edc14d8c9f9830f3f"
+    },
+    "validate_stage4_1m_capacity_recovery_v1_0_0.py": {
+      "bytes": 11531,
+      "sha256": "e841c89c1254771cc133459f658ae42a3973cf88058cc44d7a7f9227cd63ce4e"
+    },
+    "validate_stage4_1m_local_cache_authorization_hotfix_v1_0_1.py": {
+      "bytes": 8105,
+      "sha256": "019486814b20cf34cc63ff81309c442e2af85ff9e43606f3794e0a7770c06ca4"
+    }
+  },
+  "package": "Stage4_1M_WiSig_ManyTx_Capacity_Recovery_v1_0_0.zip",
+  "pipeline_version": "1.0.0",
+  "scientific_configuration_sha256": "b7b9b15c7830b070185b61584bc64b646a49a9e44dfe2b3930d6c1f63ca58b5b",
+  "stage4m_artifacts_modified": false,
+  "runtime_hotfix": {
+    "classification": "RUNTIME_DATA_ROUTING_ONLY",
+    "parent_commit": "d30e53f580e246cc5d845d2155b085c8cfef0518",
+    "scientific_change": false,
+    "version": "1.0.1"
+  },
+  "validation_expected": [
+    "STAGE4_1M_CAPACITY_RECOVERY_VALIDATION_PASS (40/40)",
+    "STAGE4_1M_LOCAL_CACHE_AUTHORIZATION_HOTFIX_VALIDATION_PASS (14/14)"
+  ]
+}
